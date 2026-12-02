@@ -29,10 +29,13 @@ namespace Graphics
 			Type = other.Type;
 			ShaderPath = other.ShaderPath;
 			ShaderEntryPoint = other.ShaderEntryPoint;
+			Defines = other.Defines;
 		}
 		ShaderType Type;
 		std::string ShaderPath;
 		std::string ShaderEntryPoint;
+		// Preprocessor defines, "NAME" or "NAME=VALUE"
+		std::vector<std::string> Defines;
 	};
 
 	struct VertexInputDescription

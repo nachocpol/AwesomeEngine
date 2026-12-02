@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Graphics/GraphicsInterface.h"
+#include "Graphics/ShaderCompiler.h"
 #include "DX12Common.h"
 #include "DX12Heap.h"
 #include "DX12ReleaseMananger.h"
@@ -264,7 +265,7 @@ namespace Graphics{ namespace DX12
 	private:
 		void InitSurface(DisplaySurface* surface);
 		void InitRootSignature();
-		bool LoadShader(const ShaderDescription& desc, D3D12_SHADER_BYTECODE& outShader);
+		bool LoadShader(const ShaderDescription& desc, CompileResult& outResult);
 		void FlushHeap(bool graphics = true);
 		void TransitionResource(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after, bool forceFlush = false, uint32_t subResource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES);
 		void FlushBarriers();
