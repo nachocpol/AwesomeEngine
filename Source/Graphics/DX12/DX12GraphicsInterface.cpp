@@ -1777,7 +1777,14 @@ namespace Graphics { namespace DX12 {
 
 	void DX12GraphicsInterface::ReloadComputePipeline(ComputePipeline & pipeline)
 	{
-		// TO-DO
+		// Same as ReloadGraphicsPipeline: keep the old PSO if the new one fails to build
+		ComputePipelineEntry& entry = mComputePipelinesPool.GetEntry(pipeline.Handle);
+		ID3D12PipelineState* originalPSO = entry.Pso;
+
+		if (CreatePSO(entry.Desc, entry))
+		{
+			mReleaseManager.ReleaseItem(originalPSO);
+		}
 	}
 
 	void DX12GraphicsInterface::ReleaseTexture(TextureHandle& handle)
@@ -2106,6 +2113,29 @@ namespace Graphics { namespace DX12 {
 			bindSlot.Null = false;
 			mBindingState.Dirty = true;
 		}
+	}
+
+	void DX12GraphicsInterface::UAVBarrier(const TextureHandle& texture)
+	{
+		if (!CHECK_TEXTURE(texture))
+		{
+			ERR("Trying to add a UAV barrier to an invalid texture!");
+			return;
+		}
+		// Batched with the pending transitions, submitted by FlushBarriers() at the next draw/dispatch
+		TextureEntry& entry = mTexturesPool.GetEntry(texture.Handle);
+		mPendingBarriers.push_back(CD3DX12_RESOURCE_BARRIER::UAV(entry.Resource));
+	}
+
+	void DX12GraphicsInterface::UAVBarrier(const BufferHandle& buffer)
+	{
+		if (!CHECK_BUFFER(buffer))
+		{
+			ERR("Trying to add a UAV barrier to an invalid buffer!");
+			return;
+		}
+		BufferEntry& entry = mBuffersPool.GetEntry(buffer.Handle);
+		mPendingBarriers.push_back(CD3DX12_RESOURCE_BARRIER::UAV(entry.Buffer));
 	}
 
 	void DX12GraphicsInterface::SetRWResource(const BufferHandle& buffer, uint8_t slot)

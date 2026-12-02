@@ -241,6 +241,8 @@ namespace Graphics{ namespace DX12
 		void SetResource(const BufferHandle& buffer, uint8_t slot)final override;
 		void SetRWResource(const TextureHandle& texture, uint8_t slot, uint32_t mip = 0)final override;
 		void SetRWResource(const BufferHandle& buffer, uint8_t slot)final override;
+		void UAVBarrier(const TextureHandle& texture)final override;
+		void UAVBarrier(const BufferHandle& buffer)final override;
 		void SetTargets(uint8_t num, TextureHandle* colorTargets, TextureHandle* depth) final override;
 		void ClearTargets(uint8_t num, TextureHandle* colorTargets, float clear[4], TextureHandle* depth, float d, uint8_t stencil)final override;
 		void DisableAllTargets()final override;

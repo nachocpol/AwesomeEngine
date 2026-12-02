@@ -135,6 +135,10 @@ namespace Graphics
 		virtual void SetResource(const BufferHandle& buffer, uint8_t slot) = 0;
 		virtual void SetRWResource(const TextureHandle& texture, uint8_t slot, uint32_t mip = 0) = 0;
 		virtual void SetRWResource(const BufferHandle& buffer, uint8_t slot) = 0;
+		// Makes the next draw/dispatch wait for all previous UAV writes to the resource.
+		// Needed between dispatches that read-modify-write the same UAV.
+		virtual void UAVBarrier(const TextureHandle& texture) = 0;
+		virtual void UAVBarrier(const BufferHandle& buffer) = 0;
 		virtual void SetTargets(uint8_t num, TextureHandle* colorTargets, TextureHandle* depth) = 0;
 		virtual void ClearTargets(uint8_t num, TextureHandle* colorTargets,float clear[4], TextureHandle* depth,float d, uint8_t stencil) = 0;
 		virtual void DisableAllTargets() = 0;
