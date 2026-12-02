@@ -285,9 +285,11 @@ namespace Graphics { namespace DX12 {
 		std::vector<CD3DX12_ROOT_PARAMETER> params;
 		std::vector<CD3DX12_STATIC_SAMPLER_DESC> samplers;
 
+		// The root parameter points at these, so they must live until serialization.
+		CD3DX12_DESCRIPTOR_RANGE descriptorRanges[3];
+
 		// param 0 (CBV) & (TEX) & (UAV)
 		{
-			CD3DX12_DESCRIPTOR_RANGE descriptorRanges[3];
 			CD3DX12_ROOT_PARAMETER rootParam;
 			descriptorRanges[0].Init(D3D12_DESCRIPTOR_RANGE_TYPE_CBV, NUM_CBVS, 0);
 			descriptorRanges[1].Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, NUM_SRVS, 0, 0, NUM_CBVS);
@@ -333,11 +335,22 @@ namespace Graphics { namespace DX12 {
 
 		ID3D10Blob* rsBlob = nullptr;
 		ID3D10Blob* rsErrorBlob = nullptr;
-		if (FAILED(D3D12SerializeRootSignature(&rsDesc, D3D_ROOT_SIGNATURE_VERSION_1, &rsBlob, &rsErrorBlob)))
+		if (FAILED(D3D12SerializeRootSignature(&rsDesc, D3D_ROOT_SIGNATURE_VERSION_1, &rsBlob, &rsErrorBlob)) || !rsBlob)
 		{
-			OutputDebugStringA((char*)rsErrorBlob->GetBufferPointer());
+			ERR("Failed to serialize the root signature: %s", rsErrorBlob ? (const char*)rsErrorBlob->GetBufferPointer() : "no error message");
+			assert(false);
+			if (rsErrorBlob)
+			{
+				rsErrorBlob->Release();
+			}
+			return;
 		}
 		m_Device->CreateRootSignature(0, rsBlob->GetBufferPointer(), rsBlob->GetBufferSize(), IID_PPV_ARGS(&mGraphicsRootSignature));
+		rsBlob->Release();
+		if (rsErrorBlob)
+		{
+			rsErrorBlob->Release();
+		}
 
 		// Lets init the shader visible heap
 		m_FrameHeap = new DX12Heap*[NUM_BACK_BUFFERS];
