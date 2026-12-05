@@ -19,6 +19,8 @@ namespace Graphics
 		class BaseWindow;
 	}
 
+	struct ShaderLibrarySettings;
+
 	struct ShaderDescription
 	{
 		ShaderDescription()
@@ -100,6 +102,8 @@ namespace Graphics
 		GraphicsInterface()  {};
 		~GraphicsInterface() {};
 		virtual bool Initialize(Platform::BaseWindow* ) = 0;
+		// Must be called after Initialize and before any pipeline is created.
+		virtual bool InitializeShaderLibrary(const ShaderLibrarySettings& settings) = 0;
 		virtual void StartFrame() = 0;
 		virtual void RenderUI() = 0;
 		virtual void EndFrame() = 0;

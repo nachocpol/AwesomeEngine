@@ -27,6 +27,7 @@ struct DebugDrawVSOut
 //////////////////////////////////////
 // Shaders to render debug meshes (with lines)
 //////////////////////////////////////
+// @vs VSDebugDraw
 DebugDrawVSOut VSDebugDraw(DebugDrawVSIn input)
 {
 	DebugDrawVSOut output;
@@ -37,6 +38,7 @@ DebugDrawVSOut VSDebugDraw(DebugDrawVSIn input)
 	return output;
 }
 
+// @ps PSDebugDraw
 float4 PSDebugDraw(DebugDrawVSOut input) : SV_Target0
 {
 	return input.Color * gItemData.DebugColor;

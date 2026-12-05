@@ -97,3 +97,29 @@ project "Graphics"
 		{
 			"Core"
 		}
+
+-- Offline shader compiler, run by the projects that use the engine to build their shader blobs
+project "Shaderc"
+	kind "ConsoleApp"
+	language "C++"
+	cppdialect "C++17"
+	location "Temp/VSFiles"
+	targetdir "Build/%{cfg.platform}/%{cfg.buildcfg}"
+	files
+	{
+		"Source/Tools/Shaderc/**.h",
+		"Source/Tools/Shaderc/**.cpp"
+	}
+	links
+	{
+		"Core",
+		"Graphics"
+	}
+	postbuildcommands
+	{
+		'{COPYFILE} "..\\..\\Depen\\dxc\\bin\\x64\\dxcompiler.dll" "%{cfg.targetdir}/"'
+	}
+	filter "configurations:Debug"
+		symbols "On"
+	filter "configurations:Release"
+		optimize "On"

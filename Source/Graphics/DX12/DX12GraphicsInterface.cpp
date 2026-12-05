@@ -11,8 +11,6 @@
 
 #include "WinPixEventRuntime/pix3.h"
 
-#include "dxcapi.h"
-
 #include <winnt.h>
 #include <iostream>
 #include <vector>
@@ -375,135 +373,65 @@ namespace Graphics { namespace DX12 {
 		mDepthStencilHeap->Initialize(m_Device, 512, false, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
 	}
 
+	bool DX12GraphicsInterface::InitializeShaderLibrary(const ShaderLibrarySettings& settings)
+	{
+		return m_ShaderLibrary.Initialize(settings);
+	}
+
 	bool DX12GraphicsInterface::LoadShader(const ShaderDescription& desc, D3D12_SHADER_BYTECODE& outShader)
 	{
-		// Load file
-		// FILE* shaderFile = nullptr;
-		// fopen_s(&shaderFile, path.c_str(), "r");
-		// fseek(shaderFile, 0, SEEK_END);
-		// auto size = ftell(shaderFile);
-		// fseek(shaderFile, 0, SEEK_SET);
-		// char* src = (char*)malloc(size);
-		// memset(src, 0, size);
-		// fread_s(src, size, sizeof(char), size / sizeof(char), shaderFile);
-		// fclose(shaderFile);
-
-		IDxcCompiler3* compiler;
-		DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler));
-		if (!compiler)
+		// The library keeps the bytecode alive, so the PSO can point straight at it
+		const ShaderEntry* entry = m_ShaderLibrary.GetOrLoad(desc);
+		if (!entry || entry->Bytecode.empty())
 		{
 			return false;
 		}
+		outShader.pShaderBytecode = entry->Bytecode.data();
+		outShader.BytecodeLength = entry->Bytecode.size();
+		return true;
+	}
 
-		IDxcUtils* dxcUtils;
-		DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&dxcUtils));
-		if (!dxcUtils)
+	// Same key as the shader library uses
+	static bool IsSameShader(const ShaderDescription& a, const ShaderDescription& b)
+	{
+		return a.Type == b.Type && a.ShaderPath == b.ShaderPath && a.ShaderEntryPoint == b.ShaderEntryPoint;
+	}
+
+	bool DX12GraphicsInterface::ReloadShader(size_t index)
+	{
+		if (!m_ShaderLibrary.Reload(index))
 		{
 			return false;
 		}
+		RebuildPipelinesUsing(m_ShaderLibrary.GetEntries()[index].Desc);
+		return true;
+	}
 
-		std::string fixedupPath = desc.ShaderPath;
-		if (!Core::FileSystem::GetInstance()->FixupPath(fixedupPath))
+	void DX12GraphicsInterface::RebuildPipelinesUsing(const ShaderDescription& desc)
+	{
+		// Pipelines whose PSO failed before are rebuilt too, so fixing a broken shader brings them back
+		mGraphicsPipelinesPool.ForEachEntry([this, &desc](GraphicsPipelineEntry& entry)
 		{
-			ERR("Could not Fixup path: %s", fixedupPath.c_str());
-			assert(false); // For now, just hard fail.
-			return false;
-		}
-
-		// Load shader text
-		IDxcBlobEncoding* sourceBlob;
-		std::wstring wideFilePath(fixedupPath.begin(), fixedupPath.end());
-		dxcUtils->LoadFile(wideFilePath.c_str(), nullptr, &sourceBlob);
-
-		// Pass it to a blob
-		DxcBuffer shaderTextBuffer = {};
-		shaderTextBuffer.Ptr = sourceBlob->GetBufferPointer();
-		shaderTextBuffer.Size = sourceBlob->GetBufferSize();
-		shaderTextBuffer.Encoding = DXC_CP_UTF8;
-
-		//sourceBlob->Release();
-
-		// Build arguments
-		std::wstring wentry(desc.ShaderEntryPoint.begin(), desc.ShaderEntryPoint.end()); // not a real conversion to wide
-		std::vector<LPWSTR> args;
-		args.push_back(L"-E");
-		args.push_back(&wentry[0]);
-
-		args.push_back(L"-T");
-		if (desc.Type == ShaderType::Vertex)
+			if (IsSameShader(entry.Desc.VertexShader, desc) || IsSameShader(entry.Desc.PixelShader, desc))
+			{
+				ID3D12PipelineState* originalPSO = entry.Pso;
+				if (CreatePSO(entry.Desc, entry) && originalPSO)
+				{
+					mReleaseManager.ReleaseItem(originalPSO);
+				}
+			}
+		});
+		mComputePipelinesPool.ForEachEntry([this, &desc](ComputePipelineEntry& entry)
 		{
-			args.push_back(L"vs_6_0");
-		}
-		else if (desc.Type == ShaderType::Pixel)
-		{
-			args.push_back(L"ps_6_0");
-		}
-		else if (desc.Type == ShaderType::Compute)
-		{
-			args.push_back(L"cs_6_0");
-		}
-
-		args.push_back(DXC_ARG_WARNINGS_ARE_ERRORS);
-#if 1
-		args.push_back(DXC_ARG_DEBUG);
-		args.push_back(DXC_ARG_SKIP_OPTIMIZATIONS);
-#else
-		args.push_back(DXC_ARG_OPTIMIZATION_LEVEL3);
-#endif
-
-		// This is.... yeah.. anyways
-		std::vector<std::string> shaderRootSrc;
-		std::vector<std::wstring> wideShaderRootSrc;
-		Core::FileSystem::GetInstance()->GetPathsForIdentifier("shadersrc", shaderRootSrc);
-		for (size_t i = 0; i < shaderRootSrc.size(); ++i)
-		{
-			std::wstring curRoot(shaderRootSrc[i].begin(), shaderRootSrc[i].end());
-			wideShaderRootSrc.push_back(curRoot);
-
-			// Have to push all the shadersrc roots for the include handler to be able to find the shader includes
-			args.push_back(L"-I");
-			args.push_back((LPWSTR)wideShaderRootSrc[i].c_str());
-		}
-
-		// Include handler
-		IDxcIncludeHandler* includeHanlder;
-		dxcUtils->CreateDefaultIncludeHandler(&includeHanlder);
-
-		// Compile
-		IDxcResult* compileRes;
-		HRESULT compileHRes = compiler->Compile(&shaderTextBuffer, (LPCWSTR*)args.data(), (UINT32)args.size(), includeHanlder, IID_PPV_ARGS(&compileRes));
-		if (compileHRes != S_OK)
-		{
-			assert(false);
-			
-		}
-
-		IDxcBlobUtf8* errorBlob;
-		compileRes->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(&errorBlob), nullptr);
-		bool withErrors = false;
-		if (errorBlob && errorBlob->GetStringLength() > 0)
-		{
-			withErrors = true;
-			ERR("Failed to compile shader: %s", fixedupPath.c_str());
-			ERR("%s", errorBlob->GetStringPointer());
-		}
-		else
-		{
-			IDxcBlob* blob;
-			compileRes->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&blob), nullptr);
-			outShader.pShaderBytecode = blob->GetBufferPointer();
-			outShader.BytecodeLength = blob->GetBufferSize();
-		}
-
-		// Cleanup... Should we just use comptrs?
-		compiler->Release();
-		includeHanlder->Release();
-		if (sourceBlob)
-		{
-			sourceBlob->Release();
-		}
-
-		return (compileHRes == S_OK) && !withErrors;
+			if (IsSameShader(entry.Desc.ComputeShader, desc))
+			{
+				ID3D12PipelineState* originalPSO = entry.Pso;
+				if (CreatePSO(entry.Desc, entry) && originalPSO)
+				{
+					mReleaseManager.ReleaseItem(originalPSO);
+				}
+			}
+		});
 	}
 
 	void DX12GraphicsInterface::FlushHeap(bool graphics /*=true*/)
@@ -676,8 +604,14 @@ namespace Graphics { namespace DX12 {
 			psoDesc.RasterizerState.AntialiasedLineEnable = true;
 		}
 
-		m_Device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&entry.Pso));
-
+		// Created into a local: on failure D3D writes null, and entry.Pso must keep the previous PSO
+		ID3D12PipelineState* pso = nullptr;
+		if (FAILED(m_Device->CreateGraphicsPipelineState(&psoDesc, IID_PPV_ARGS(&pso))))
+		{
+			ERR("Failed to create graphics PSO: VS(%s) PS(%s)", desc.VertexShader.ShaderEntryPoint.c_str(), desc.PixelShader.ShaderEntryPoint.c_str());
+			return false;
+		}
+		entry.Pso = pso;
 		return true;
 	}
 
@@ -689,7 +623,13 @@ namespace Graphics { namespace DX12 {
 		{
 			return false;
 		}
-		m_Device->CreateComputePipelineState(&psoDesc, IID_PPV_ARGS(&entry.Pso));
+		ID3D12PipelineState* pso = nullptr;
+		if (FAILED(m_Device->CreateComputePipelineState(&psoDesc, IID_PPV_ARGS(&pso))))
+		{
+			ERR("Failed to create compute PSO: CS(%s)", desc.ComputeShader.ShaderEntryPoint.c_str());
+			return false;
+		}
+		entry.Pso = pso;
 		return true;
 	}
 
@@ -924,49 +864,7 @@ namespace Graphics { namespace DX12 {
 
 	void DX12GraphicsInterface::RenderUI()
 	{
-		// Needs to be updated so we can use the new functionality that supports failing PSOs
-		if (ImGui::BeginMainMenuBar())
-		{
-			std::string filter;
-			filter.resize(512);
-			if (ImGui::BeginMenu("Shaders"))
-			{
-				ImGui::InputText("Shader Filter", &filter[0], 512);
-				if (ImGui::MenuItem("Recompile shader(s)!"))
-				{
-					mGraphicsPipelinesPool.ForEachEntry([this,filter](GraphicsPipelineEntry& entry) {
-						bool recompile = true;
-						if (!filter.empty())
-						{
-							recompile = false;
-							if (filter.find(entry.Desc.VertexShader.ShaderEntryPoint.c_str()) || filter.find(entry.Desc.PixelShader.ShaderEntryPoint.c_str()))
-							{
-								recompile = true;
-							}
-						}
-						if (recompile)
-						{
-							INFO("Recompiling PSO: VS(%s) PS(%s)", entry.Desc.VertexShader.ShaderEntryPoint.c_str(), entry.Desc.PixelShader.ShaderEntryPoint.c_str());
-							mReleaseManager.ReleaseItem(entry.Pso);
-							entry.Pso = nullptr;
-							CreatePSO(entry.Desc, entry);
-						}
-					});
-					mComputePipelinesPool.ForEachEntry([this, filter](ComputePipelineEntry& entry) {
-						bool recompile = true;
-						if (recompile)
-						{
-							INFO("Recompiling PSO: CS(%s)", entry.Desc.ComputeShader.ShaderEntryPoint.c_str());
-							mReleaseManager.ReleaseItem(entry.Pso);
-							entry.Pso = nullptr;
-							CreatePSO(entry.Desc, entry);
-						}
-					});
-				}
-				ImGui::EndMenu();
-			}
-			ImGui::EndMainMenuBar();
-		}
+		m_ShaderTableWindow.Draw(m_ShaderLibrary, [this](size_t index) { ReloadShader(index); });
 	}
 
 	void DX12GraphicsInterface::EndFrame()
@@ -1777,26 +1675,27 @@ namespace Graphics { namespace DX12 {
 
 	void DX12GraphicsInterface::ReloadGraphicsPipeline(GraphicsPipeline& pipeline)
 	{
-		// Start by releasing the old entry:
+		// Reloading a shader rebuilds every pipeline using it, this one included.
+		// Copies, as the rebuild goes through the pool this entry lives in.
 		GraphicsPipelineEntry& entry = mGraphicsPipelinesPool.GetEntry(pipeline.Handle);
-		ID3D12PipelineState* originalPSO = entry.Pso;
-
-		if (CreatePSO(entry.Desc, entry))
+		ShaderDescription shaders[] = { entry.Desc.VertexShader, entry.Desc.PixelShader };
+		for (const ShaderDescription& shader : shaders)
 		{
-			// Managed to reload it, so lets release the old one
-			mReleaseManager.ReleaseItem(originalPSO);
+			int index = m_ShaderLibrary.FindEntry(shader);
+			if (index >= 0)
+			{
+				ReloadShader((size_t)index);
+			}
 		}
 	}
 
 	void DX12GraphicsInterface::ReloadComputePipeline(ComputePipeline & pipeline)
 	{
-		// Same as ReloadGraphicsPipeline: keep the old PSO if the new one fails to build
-		ComputePipelineEntry& entry = mComputePipelinesPool.GetEntry(pipeline.Handle);
-		ID3D12PipelineState* originalPSO = entry.Pso;
-
-		if (CreatePSO(entry.Desc, entry))
+		ShaderDescription shader = mComputePipelinesPool.GetEntry(pipeline.Handle).Desc.ComputeShader;
+		int index = m_ShaderLibrary.FindEntry(shader);
+		if (index >= 0)
 		{
-			mReleaseManager.ReleaseItem(originalPSO);
+			ReloadShader((size_t)index);
 		}
 	}
 

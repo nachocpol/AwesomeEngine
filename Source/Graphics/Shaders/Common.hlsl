@@ -92,6 +92,7 @@ float4 PSToneGamma(FullscrenVSOut i): SV_Target0
 //////////////////////////////////////
 // UI (ImGui) shaders
 //////////////////////////////////////
+// @vs VSUI
 UIVSOut VSUI(UIVSIn i)
 {
 	UIVSOut o;
@@ -101,6 +102,7 @@ UIVSOut VSUI(UIVSIn i)
 	return o;
 }
 
+// @ps PSUI
 float4 PSUI(UIVSOut i): SV_Target0
 {
 	return MainTex.Sample(LinearClampSampler, i.TexCoord) * i.VertexColor;

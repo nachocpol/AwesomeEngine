@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Graphics/GraphicsInterface.h"
+#include "Graphics/ShaderLibrary.h"
+#include "Graphics/UI/ShaderTableWindow.h"
 #include "DX12Common.h"
 #include "DX12Heap.h"
 #include "DX12ReleaseMananger.h"
@@ -208,6 +210,7 @@ namespace Graphics{ namespace DX12
 		DX12GraphicsInterface();
 		~DX12GraphicsInterface();
 		bool Initialize(Platform::BaseWindow* targetWindow)final override;
+		bool InitializeShaderLibrary(const ShaderLibrarySettings& settings)final override;
 		void StartFrame()final override;
 		void RenderUI() final override;
 		void EndFrame()final override;
@@ -264,7 +267,12 @@ namespace Graphics{ namespace DX12
 	private:
 		void InitSurface(DisplaySurface* surface);
 		void InitRootSignature();
+		// Looks the shader up in the library, which loads (or compiles) it on first use
 		bool LoadShader(const ShaderDescription& desc, D3D12_SHADER_BYTECODE& outShader);
+		// Recompiles a library shader and, if that worked, rebuilds every pipeline using it
+		bool ReloadShader(size_t index);
+		// Rebuilds every pipeline using the shader. A pipeline that fails keeps its old PSO.
+		void RebuildPipelinesUsing(const ShaderDescription& desc);
 		void FlushHeap(bool graphics = true);
 		void TransitionResource(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after, bool forceFlush = false, uint32_t subResource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES);
 		void FlushBarriers();
@@ -285,6 +293,8 @@ namespace Graphics{ namespace DX12
 
 		DisplaySurface mDefaultSurface;
 		ID3D12Device* m_Device;
+		ShaderLibrary m_ShaderLibrary;
+		UI::ShaderTableWindow m_ShaderTableWindow;
 		CD3DX12FeatureSupport m_DeviceFeatures;
 		Format mOutputFormat;
 
