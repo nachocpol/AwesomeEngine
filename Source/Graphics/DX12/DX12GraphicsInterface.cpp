@@ -11,6 +11,8 @@
 
 #include "WinPixEventRuntime/pix3.h"
 
+#include "dxcapi.h"
+
 #include <winnt.h>
 #include <iostream>
 #include <vector>
@@ -373,22 +375,135 @@ namespace Graphics { namespace DX12 {
 		mDepthStencilHeap->Initialize(m_Device, 512, false, D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
 	}
 
-	bool DX12GraphicsInterface::LoadShader(const ShaderDescription& desc, CompileResult& outResult)
+	bool DX12GraphicsInterface::LoadShader(const ShaderDescription& desc, D3D12_SHADER_BYTECODE& outShader)
 	{
-		ShaderKey key = ShaderCompiler::MakeKey(desc);
-		outResult = ShaderCompiler::Compile(key);
-		if (!outResult.Success)
+		// Load file
+		// FILE* shaderFile = nullptr;
+		// fopen_s(&shaderFile, path.c_str(), "r");
+		// fseek(shaderFile, 0, SEEK_END);
+		// auto size = ftell(shaderFile);
+		// fseek(shaderFile, 0, SEEK_SET);
+		// char* src = (char*)malloc(size);
+		// memset(src, 0, size);
+		// fread_s(src, size, sizeof(char), size / sizeof(char), shaderFile);
+		// fclose(shaderFile);
+
+		IDxcCompiler3* compiler;
+		DxcCreateInstance(CLSID_DxcCompiler, IID_PPV_ARGS(&compiler));
+		if (!compiler)
 		{
-			ERR("Failed to compile shader: %s:%s (%s)", key.VirtualPath.c_str(), key.EntryPoint.c_str(), ToString(key.OptLevel));
-			ERR("%s", outResult.Log.c_str());
 			return false;
 		}
-		if (!outResult.Log.empty())
+
+		IDxcUtils* dxcUtils;
+		DxcCreateInstance(CLSID_DxcUtils, IID_PPV_ARGS(&dxcUtils));
+		if (!dxcUtils)
 		{
-			WARN("Shader %s:%s compiled with messages:", key.VirtualPath.c_str(), key.EntryPoint.c_str());
-			WARN("%s", outResult.Log.c_str());
+			return false;
 		}
-		return true;
+
+		std::string fixedupPath = desc.ShaderPath;
+		if (!Core::FileSystem::GetInstance()->FixupPath(fixedupPath))
+		{
+			ERR("Could not Fixup path: %s", fixedupPath.c_str());
+			assert(false); // For now, just hard fail.
+			return false;
+		}
+
+		// Load shader text
+		IDxcBlobEncoding* sourceBlob;
+		std::wstring wideFilePath(fixedupPath.begin(), fixedupPath.end());
+		dxcUtils->LoadFile(wideFilePath.c_str(), nullptr, &sourceBlob);
+
+		// Pass it to a blob
+		DxcBuffer shaderTextBuffer = {};
+		shaderTextBuffer.Ptr = sourceBlob->GetBufferPointer();
+		shaderTextBuffer.Size = sourceBlob->GetBufferSize();
+		shaderTextBuffer.Encoding = DXC_CP_UTF8;
+
+		//sourceBlob->Release();
+
+		// Build arguments
+		std::wstring wentry(desc.ShaderEntryPoint.begin(), desc.ShaderEntryPoint.end()); // not a real conversion to wide
+		std::vector<LPWSTR> args;
+		args.push_back(L"-E");
+		args.push_back(&wentry[0]);
+
+		args.push_back(L"-T");
+		if (desc.Type == ShaderType::Vertex)
+		{
+			args.push_back(L"vs_6_0");
+		}
+		else if (desc.Type == ShaderType::Pixel)
+		{
+			args.push_back(L"ps_6_0");
+		}
+		else if (desc.Type == ShaderType::Compute)
+		{
+			args.push_back(L"cs_6_0");
+		}
+
+		args.push_back(DXC_ARG_WARNINGS_ARE_ERRORS);
+#if 1
+		args.push_back(DXC_ARG_DEBUG);
+		args.push_back(DXC_ARG_SKIP_OPTIMIZATIONS);
+#else
+		args.push_back(DXC_ARG_OPTIMIZATION_LEVEL3);
+#endif
+
+		// This is.... yeah.. anyways
+		std::vector<std::string> shaderRootSrc;
+		std::vector<std::wstring> wideShaderRootSrc;
+		Core::FileSystem::GetInstance()->GetPathsForIdentifier("shadersrc", shaderRootSrc);
+		for (size_t i = 0; i < shaderRootSrc.size(); ++i)
+		{
+			std::wstring curRoot(shaderRootSrc[i].begin(), shaderRootSrc[i].end());
+			wideShaderRootSrc.push_back(curRoot);
+
+			// Have to push all the shadersrc roots for the include handler to be able to find the shader includes
+			args.push_back(L"-I");
+			args.push_back((LPWSTR)wideShaderRootSrc[i].c_str());
+		}
+
+		// Include handler
+		IDxcIncludeHandler* includeHanlder;
+		dxcUtils->CreateDefaultIncludeHandler(&includeHanlder);
+
+		// Compile
+		IDxcResult* compileRes;
+		HRESULT compileHRes = compiler->Compile(&shaderTextBuffer, (LPCWSTR*)args.data(), (UINT32)args.size(), includeHanlder, IID_PPV_ARGS(&compileRes));
+		if (compileHRes != S_OK)
+		{
+			assert(false);
+			
+		}
+
+		IDxcBlobUtf8* errorBlob;
+		compileRes->GetOutput(DXC_OUT_ERRORS, IID_PPV_ARGS(&errorBlob), nullptr);
+		bool withErrors = false;
+		if (errorBlob && errorBlob->GetStringLength() > 0)
+		{
+			withErrors = true;
+			ERR("Failed to compile shader: %s", fixedupPath.c_str());
+			ERR("%s", errorBlob->GetStringPointer());
+		}
+		else
+		{
+			IDxcBlob* blob;
+			compileRes->GetOutput(DXC_OUT_OBJECT, IID_PPV_ARGS(&blob), nullptr);
+			outShader.pShaderBytecode = blob->GetBufferPointer();
+			outShader.BytecodeLength = blob->GetBufferSize();
+		}
+
+		// Cleanup... Should we just use comptrs?
+		compiler->Release();
+		includeHanlder->Release();
+		if (sourceBlob)
+		{
+			sourceBlob->Release();
+		}
+
+		return (compileHRes == S_OK) && !withErrors;
 	}
 
 	void DX12GraphicsInterface::FlushHeap(bool graphics /*=true*/)
@@ -469,23 +584,19 @@ namespace Graphics { namespace DX12 {
 	{
 		D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc = {};
 
-		// Shaders. The blobs must outlive CreateGraphicsPipelineState.
-		CompileResult vs;
-		CompileResult ps;
-		if (!LoadShader(desc.VertexShader, vs))
+		// Shaders
+		if (!LoadShader(desc.VertexShader, psoDesc.VS))
 		{
 			return false;
 		}
-		psoDesc.VS = { vs.Dxil.data(), vs.Dxil.size() };
 
 		// Allow for empty pixel shader
 		if (!desc.PixelShader.ShaderEntryPoint.empty() && !desc.PixelShader.ShaderPath.empty())
 		{
-			if (!LoadShader(desc.PixelShader, ps))
+			if (!LoadShader(desc.PixelShader, psoDesc.PS))
 			{
 				return false;
 			}
-			psoDesc.PS = { ps.Dxil.data(), ps.Dxil.size() };
 		}
 
 		// Build the input layout:
@@ -574,12 +685,10 @@ namespace Graphics { namespace DX12 {
 	{
 		D3D12_COMPUTE_PIPELINE_STATE_DESC psoDesc = {};
 		psoDesc.pRootSignature = mGraphicsRootSignature;
-		CompileResult cs;
-		if (!LoadShader(desc.ComputeShader, cs))
+		if (!LoadShader(desc.ComputeShader, psoDesc.CS))
 		{
 			return false;
 		}
-		psoDesc.CS = { cs.Dxil.data(), cs.Dxil.size() };
 		m_Device->CreateComputePipelineState(&psoDesc, IID_PPV_ARGS(&entry.Pso));
 		return true;
 	}
